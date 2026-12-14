@@ -1,0 +1,38 @@
+# Environment variables and secrets
+.env
+.env.*
+!.env.example
+
+# Java / Maven
+**/target/
+*.class
+*.jar
+
+# Node.js / React
+**/node_modules/
+**/dist/
+
+# Database backups and exports
+backups/
+ems_dump.sql
+database/dumps/*.sql
+
+# IntelliJ IDEA
+.idea/
+*.iml
+out/
+
+# Operating system files
+.DS_Store
+__MACOSX/
+Thumbs.db
+._*
+
+# Logs and temporary files
+*.log
+*.tmp
+*.bak
+*.tar.gz
+
+# Test coverage
+coverage/

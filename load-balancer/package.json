@@ -1,0 +1,1 @@
+{"name":"ems-load-balancer","version":"1.0.0","private":true,"scripts":{"start":"node index.js","test":"node --test"},"dependencies":{"amqplib":"^0.10.5"}}

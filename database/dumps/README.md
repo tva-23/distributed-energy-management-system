@@ -1,0 +1,1 @@
+The runtime database dumps are generated with `bash scripts/export_databases.sh` while Docker is running. Actual data from the user's Mac is not available to the build environment; this folder intentionally does not contain invented production data. Include the generated SQL files in the GitLab submission after export.

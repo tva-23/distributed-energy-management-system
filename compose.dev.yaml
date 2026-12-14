@@ -1,0 +1,9 @@
+# Optional: expune backendurile DOAR pentru depanare locala.
+# ATENTIE: astfel cererile ocolesc gateway-ul si verificarea de rol.
+services:
+  user-service:
+    ports: ['127.0.0.1:8081:8080']
+  device-service:
+    ports: ['127.0.0.1:8082:8080']
+  auth-service:
+    ports: ['127.0.0.1:8083:8080']

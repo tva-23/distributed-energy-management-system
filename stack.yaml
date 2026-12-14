@@ -1,0 +1,294 @@
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+    volumes:
+    - mysql_data:/var/lib/mysql
+    ports:
+      - "3307:3306"
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    networks:
+    - internal
+    deploy:
+      replicas: 1
+    configs:
+    - source: mysql_init
+      target: /docker-entrypoint-initdb.d/01-init.sql
+    - source: mysql_support
+      target: /docker-entrypoint-initdb.d/04_support.sql
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ems
+      RABBITMQ_DEFAULT_PASS: ems_dev_password
+    ports:
+    - 5672:5672
+    - 15672:15672
+    volumes:
+    - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test:
+      - CMD
+      - rabbitmq-diagnostics
+      - -q
+      - ping
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    networks:
+    - internal
+    deploy:
+      replicas: 1
+  monitoring-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: monitoring_root_dev_password
+      MYSQL_DATABASE: monitoring_db
+      MYSQL_USER: monitoring
+      MYSQL_PASSWORD: monitoring_dev_password
+    ports:
+      - "3308:3306"
+    volumes:
+    - monitoring_db_data:/var/lib/mysql
+    healthcheck:
+      test:
+      - CMD-SHELL
+      - mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    networks:
+    - internal
+    deploy:
+      replicas: 1
+  monitoring-service:
+    environment:
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ems
+      SPRING_RABBITMQ_PASSWORD: ems_dev_password
+      SPRING_DATASOURCE_URL: jdbc:mysql://monitoring-db:3306/monitoring_db
+      SPRING_DATASOURCE_USERNAME: monitoring
+      SPRING_DATASOURCE_PASSWORD: monitoring_dev_password
+      MONITORING_INGEST_QUEUE: monitoring.ingest.1
+      MONITORING_SYNC_QUEUE: synchronization.monitoring.queue
+    networks:
+    - internal
+    image: ems-a3-monitoring-service:local
+    deploy:
+      replicas: 1
+      labels:
+      - traefik.enable=true
+      - traefik.http.routers.monitoring.rule=PathPrefix(`/api/monitoring/`)
+      - traefik.http.routers.monitoring.entrypoints=web
+      - traefik.http.routers.monitoring.middlewares=verify-token@swarm
+      - traefik.http.services.monitoring.loadbalancer.server.port=8083
+      - traefik.swarm.network=ems3_internal
+  monitoring-service-2:
+    environment:
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ems
+      SPRING_RABBITMQ_PASSWORD: ems_dev_password
+      SPRING_DATASOURCE_URL: jdbc:mysql://monitoring-db:3306/monitoring_db
+      SPRING_DATASOURCE_USERNAME: monitoring
+      SPRING_DATASOURCE_PASSWORD: monitoring_dev_password
+      MONITORING_INGEST_QUEUE: monitoring.ingest.2
+      MONITORING_SYNC_QUEUE: synchronization.monitoring.queue.2
+    networks:
+    - internal
+    image: ems-a3-monitoring-service:local
+    deploy:
+      replicas: 1
+  load-balancer:
+    environment:
+      AMQP_URL: amqp://ems:ems_dev_password@rabbitmq:5672
+    networks:
+    - internal
+    image: ems-a3-load-balancer:local
+    deploy:
+      replicas: 1
+  websocket-service:
+    environment:
+      AMQP_URL: amqp://ems:ems_dev_password@rabbitmq:5672
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET}
+    networks:
+    - internal
+    image: ems-a3-websocket-service:local
+    deploy:
+      replicas: 1
+      labels:
+      - traefik.enable=true
+      - traefik.http.routers.realtime-ticket.rule=Path(`/api/realtime/ticket`)
+      - traefik.http.routers.realtime-ticket.entrypoints=web
+      - traefik.http.routers.realtime-ticket.middlewares=verify-token@swarm
+      - traefik.http.routers.realtime-ticket.service=realtime
+      - traefik.http.routers.realtime-ws.rule=PathPrefix(`/ws/`)
+      - traefik.http.routers.realtime-ws.entrypoints=web
+      - traefik.http.routers.realtime-ws.service=realtime
+      - traefik.http.services.realtime.loadbalancer.server.port=8090
+      - traefik.swarm.network=ems3_internal
+  customer-support:
+    environment:
+      DB_HOST: mysql
+      DB_NAME: support_db
+      DB_USER: support_app
+      DB_PASSWORD: support_dev_pass
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+    networks:
+    - internal
+    image: ems-a3-customer-support:local
+    deploy:
+      replicas: 1
+      labels:
+      - traefik.enable=true
+      - traefik.http.routers.support.rule=PathPrefix(`/api/support/`)
+      - traefik.http.routers.support.entrypoints=web
+      - traefik.http.routers.support.middlewares=verify-token@swarm
+      - traefik.http.services.support.loadbalancer.server.port=8091
+      - traefik.swarm.network=ems3_internal
+  user-service:
+    environment:
+      DB_HOST: mysql
+      DB_NAME: user_db
+      DB_USER: user_app
+      DB_PASSWORD: user_dev_pass
+      AUTH_SERVICE_URL: http://auth-service:8080
+      DEVICE_SERVICE_URL: http://device-service:8080
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ems
+      SPRING_RABBITMQ_PASSWORD: ems_dev_password
+    networks:
+    - internal
+    image: ems-a3-user-service:local
+    deploy:
+      replicas: 1
+      labels:
+      - traefik.enable=true
+      - traefik.http.routers.users.rule=PathPrefix(`/api/users`)
+      - traefik.http.routers.users.entrypoints=web
+      - traefik.http.routers.users.middlewares=verify-token@swarm
+      - traefik.http.services.users.loadbalancer.server.port=8080
+      - traefik.http.routers.docsusers.rule=PathPrefix(`/docs/users/`)
+      - traefik.http.routers.docsusers.entrypoints=web
+      - traefik.http.routers.docsusers.middlewares=verify-token@swarm,strip-users@swarm
+      - traefik.http.routers.docsusers.service=users
+      - traefik.http.middlewares.strip-users.stripprefix.prefixes=/docs/users
+      - traefik.swarm.network=ems3_internal
+  device-service:
+    environment:
+      DB_HOST: mysql
+      DB_NAME: device_db
+      DB_USER: device_app
+      DB_PASSWORD: device_dev_pass
+      USER_SERVICE_URL: http://user-service:8080
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ems
+      SPRING_RABBITMQ_PASSWORD: ems_dev_password
+    networks:
+    - internal
+    image: ems-a3-device-service:local
+    deploy:
+      replicas: 1
+      labels:
+      - traefik.enable=true
+      - traefik.http.routers.devices.rule=PathPrefix(`/api/devices`)
+      - traefik.http.routers.devices.entrypoints=web
+      - traefik.http.routers.devices.middlewares=verify-token@swarm
+      - traefik.http.services.devices.loadbalancer.server.port=8080
+      - traefik.http.routers.docsdevices.rule=PathPrefix(`/docs/devices/`)
+      - traefik.http.routers.docsdevices.entrypoints=web
+      - traefik.http.routers.docsdevices.middlewares=verify-token@swarm,strip-devices@swarm
+      - traefik.http.routers.docsdevices.service=devices
+      - traefik.http.middlewares.strip-devices.stripprefix.prefixes=/docs/devices
+      - traefik.swarm.network=ems3_internal
+  auth-service:
+    environment:
+      DB_HOST: mysql
+      DB_NAME: credential_db
+      DB_USER: auth_app
+      DB_PASSWORD: auth_dev_pass
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      USER_SERVICE_URL: http://user-service:8080
+      ADMIN_USERNAME: ${ADMIN_USERNAME}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD}
+      ADMIN_EMAIL: ${ADMIN_EMAIL}
+    networks:
+    - internal
+    image: ems-a3-auth-service:local
+    deploy:
+      replicas: 1
+      labels:
+      - traefik.enable=true
+      - traefik.http.services.auth.loadbalancer.server.port=8080
+      - traefik.http.routers.authpublic.rule=Path(`/auth/login`) || Path(`/auth/register`)
+      - traefik.http.routers.authpublic.entrypoints=web
+      - traefik.http.routers.authpublic.service=auth
+      - traefik.http.routers.authme.rule=Path(`/auth/me`)
+      - traefik.http.routers.authme.entrypoints=web
+      - traefik.http.routers.authme.middlewares=verify-token@swarm
+      - traefik.http.routers.authme.service=auth
+      - traefik.http.routers.docsauth.rule=PathPrefix(`/docs/auth/`)
+      - traefik.http.routers.docsauth.entrypoints=web
+      - traefik.http.routers.docsauth.middlewares=verify-token@swarm,strip-auth@swarm
+      - traefik.http.routers.docsauth.service=auth
+      - traefik.http.middlewares.strip-auth.stripprefix.prefixes=/docs/auth
+      - traefik.http.middlewares.verify-token.forwardauth.address=http://auth-service:8080/internal/verify
+      - traefik.http.middlewares.verify-token.forwardauth.authResponseHeaders=X-User-Id,X-User-Role,X-Username
+      - traefik.swarm.network=ems3_internal
+  frontend:
+    networks:
+    - internal
+    image: ems-a3-frontend:local
+    deploy:
+      replicas: 1
+      labels:
+      - traefik.enable=true
+      - traefik.http.routers.frontend.rule=PathPrefix(`/`)
+      - traefik.http.routers.frontend.entrypoints=web
+      - traefik.http.routers.frontend.priority=1
+      - traefik.http.services.frontend.loadbalancer.server.port=80
+      - traefik.swarm.network=ems3_internal
+  gateway:
+    image: traefik:v3.6
+    command:
+    - --providers.swarm=true
+    - --providers.swarm.exposedbydefault=false
+    - --entrypoints.web.address=:80
+    - --log.level=INFO
+    - --accesslog=true
+    ports:
+    - 8080:80
+    volumes:
+    - /var/run/docker.sock:/var/run/docker.sock:ro
+    networks:
+    - internal
+    deploy:
+      replicas: 1
+volumes:
+  rabbitmq_data: null
+
+  monitoring_db_data:
+    external: true
+    name: ems-assignment1_monitoring_db_data
+
+  mysql_data:
+    external: true
+    name: ems-assignment1_mysql_data
+networks:
+  internal: null
+configs:
+  mysql_init:
+    file: ./database/init/01-init.sql
+  mysql_support:
+    file: ./database/init/04_support.sql

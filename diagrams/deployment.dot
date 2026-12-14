@@ -1,0 +1,52 @@
+digraph EMS_A3 {
+  graph [fontname="Arial",label="EMS Assignment 3 — Deployment (local Docker Swarm)",labelloc="t",fontsize=19,bgcolor="white",ranksep=0.8,nodesep=0.55,splines=polyline];
+  node [shape=box,fontname="Arial",fontsize=11,style="rounded",color="#444444",margin="0.16,0.12"];
+  edge [fontname="Arial",fontsize=9,color="#555555",arrowsize=0.7];
+  user [label="Client / Administrator\nWeb browser",shape=oval];
+  simulator [label="Device Simulator\nJava 17 (Mac)"];
+  subgraph cluster_swarm {
+    label="Local Docker Swarm / Compose — internal network";
+    color="#888888";style="rounded";
+    proxy [label="Traefik reverse proxy\nlocalhost:8080"];
+    frontend [label="React + nginx frontend"];
+    auth [label="Auth Service\nSpring Boot"];
+    users [label="User Service\nSpring Boot"];
+    devices [label="Device Service\nSpring Boot"];
+    support [label="Customer Support\nNode, 12 rules"];
+    ws [label="WebSocket Service\n/ws/chat + /ws/notifications"];
+    rabbit [label="RabbitMQ\ncentral queue / fanout exchange",shape=cylinder];
+    lb [label="Load Balancer\nSHA-256 device hash"];
+    ing1 [label="monitoring.ingest.1",shape=cylinder];
+    ing2 [label="monitoring.ingest.2",shape=cylinder];
+    mon1 [label="Monitoring replica 1\nSpring Boot :8083"];
+    mon2 [label="Monitoring replica 2\nSpring Boot :8083"];
+    mysqla [label="MySQL\ncredential / users / devices / support",shape=cylinder];
+    mysqlb [label="MySQL\nmonitoring_db (shared)",shape=cylinder];
+    {rank=same;ing1;ing2;}
+    {rank=same;mon1;mon2;}
+    {rank=same;support;ws;}
+  }
+  user -> proxy [label="HTTP / WebSocket"];
+  proxy -> frontend [label="UI"];
+  proxy -> auth [label="forwardAuth"];
+  proxy -> support [label="support API"];
+  proxy -> ws [label="ticket / two WS"];
+  proxy -> users [label="users API"];
+  proxy -> devices [label="devices API"];
+  support -> ws [label="internal REST chat"];
+  support -> mysqla [label="save chat"];
+  auth -> mysqla;users -> mysqla;devices -> mysqla;
+  simulator -> rabbit [label="device.measurements"];
+  users -> rabbit [label="USER sync"];
+  devices -> rabbit [label="DEVICE sync"];
+  rabbit -> lb [label="sole consumer"];
+  lb -> ing1 [label="hash % 2 = 0"];
+  lb -> ing2 [label="hash % 2 = 1"];
+  ing1 -> mon1;ing2 -> mon2;
+  rabbit -> mon1 [label="DEVICE sync copy 1",constraint=false];
+  rabbit -> mon2 [label="DEVICE sync copy 2",constraint=false];
+  mon1 -> mysqlb;mon2 -> mysqlb;
+  mon1 -> rabbit [label="alert events",constraint=false];
+  mon2 -> rabbit [label="alert events",constraint=false];
+  rabbit -> ws [label="notifications",constraint=false];
+}

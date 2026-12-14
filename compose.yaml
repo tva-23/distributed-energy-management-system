@@ -1,0 +1,276 @@
+name: ems-assignment1
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Copy .env.example to .env}
+    volumes:
+      - mysql_data:/var/lib/mysql
+      - ./database/init:/docker-entrypoint-initdb.d:ro
+    ports:
+      - '127.0.0.1:3307:3306' # conectare IntelliJ, fara conflict cu MySQL local
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    networks: [internal]
+
+  # Assignment 2: broker de mesaje pentru simulator si Monitoring.
+  rabbitmq:
+    image: rabbitmq:3.13-management
+    environment:
+      RABBITMQ_DEFAULT_USER: ems
+      RABBITMQ_DEFAULT_PASS: ems_dev_password
+    ports:
+      - '127.0.0.1:5672:5672'   # simulator standalone pe Mac
+      - '127.0.0.1:15672:15672' # interfata de administrare
+    volumes:
+      - rabbitmq_data:/var/lib/rabbitmq
+    healthcheck:
+      test: ['CMD', 'rabbitmq-diagnostics', '-q', 'ping']
+      interval: 10s
+      timeout: 5s
+      retries: 15
+    networks: [internal]
+
+  # Baza de date dedicata microserviciului Monitoring.
+  monitoring-db:
+    image: mysql:8.4
+    environment:
+      MYSQL_ROOT_PASSWORD: monitoring_root_dev_password
+      MYSQL_DATABASE: monitoring_db
+      MYSQL_USER: monitoring
+      MYSQL_PASSWORD: monitoring_dev_password
+    ports:
+      - '127.0.0.1:3308:3306'
+    volumes:
+      - monitoring_db_data:/var/lib/mysql
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -uroot -p"$$MYSQL_ROOT_PASSWORD" --silent']
+      interval: 5s
+      timeout: 4s
+      retries: 30
+    networks: [internal]
+
+  # Consumator RabbitMQ; nu e expus public in aceasta etapa.
+  monitoring-service:
+    build: ./monitoring-service
+    environment:
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_PORT: 5672
+      SPRING_RABBITMQ_USERNAME: ems
+      SPRING_RABBITMQ_PASSWORD: ems_dev_password
+      SPRING_DATASOURCE_URL: jdbc:mysql://monitoring-db:3306/monitoring_db
+      SPRING_DATASOURCE_USERNAME: monitoring
+      SPRING_DATASOURCE_PASSWORD: monitoring_dev_password
+      MONITORING_INGEST_QUEUE: monitoring.ingest.1
+      MONITORING_SYNC_QUEUE: synchronization.monitoring.queue
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+      monitoring-db: {condition: service_healthy}
+    networks: [internal]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.monitoring.rule=PathPrefix(`/api/monitoring/`)
+      - traefik.http.routers.monitoring.entrypoints=web
+      - traefik.http.routers.monitoring.middlewares=verify-token@docker
+      - traefik.http.services.monitoring.loadbalancer.server.port=8083
+
+  # Replica 2: separate consumer queues, shared monitoring database.
+  monitoring-service-2:
+    build: ./monitoring-service
+    environment:
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ems
+      SPRING_RABBITMQ_PASSWORD: ems_dev_password
+      SPRING_DATASOURCE_URL: jdbc:mysql://monitoring-db:3306/monitoring_db
+      SPRING_DATASOURCE_USERNAME: monitoring
+      SPRING_DATASOURCE_PASSWORD: monitoring_dev_password
+      MONITORING_INGEST_QUEUE: monitoring.ingest.2
+      MONITORING_SYNC_QUEUE: synchronization.monitoring.queue.2
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+      monitoring-db: {condition: service_healthy}
+    networks: [internal]
+
+  # Sole consumer of A2's central device.measurements queue.
+  load-balancer:
+    build: ./load-balancer
+    environment:
+      AMQP_URL: amqp://ems:ems_dev_password@rabbitmq:5672
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+    networks: [internal]
+
+  websocket-service:
+    build: ./websocket-service
+    environment:
+      AMQP_URL: amqp://ems:ems_dev_password@rabbitmq:5672
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      WS_TICKET_SECRET: ${WS_TICKET_SECRET:?Set WS_TICKET_SECRET in .env}
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+    networks: [internal]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.realtime-ticket.rule=Path(`/api/realtime/ticket`)
+      - traefik.http.routers.realtime-ticket.entrypoints=web
+      - traefik.http.routers.realtime-ticket.middlewares=verify-token@docker
+      - traefik.http.routers.realtime-ticket.service=realtime
+      - traefik.http.routers.realtime-ws.rule=PathPrefix(`/ws/`)
+      - traefik.http.routers.realtime-ws.entrypoints=web
+      - traefik.http.routers.realtime-ws.service=realtime
+      - traefik.http.services.realtime.loadbalancer.server.port=8090
+
+  customer-support:
+    build: ./customer-support
+    environment:
+      DB_HOST: mysql
+      DB_NAME: support_db
+      DB_USER: support_app
+      DB_PASSWORD: support_dev_pass
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+    depends_on:
+      mysql: {condition: service_healthy}
+    networks: [internal]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.support.rule=PathPrefix(`/api/support/`)
+      - traefik.http.routers.support.entrypoints=web
+      - traefik.http.routers.support.middlewares=verify-token@docker
+      - traefik.http.services.support.loadbalancer.server.port=8091
+
+  user-service:
+    build: ./user-service
+    environment:
+      DB_HOST: mysql
+      DB_NAME: user_db
+      DB_USER: user_app
+      DB_PASSWORD: user_dev_pass
+      AUTH_SERVICE_URL: http://auth-service:8080
+      DEVICE_SERVICE_URL: http://device-service:8080
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ems
+      SPRING_RABBITMQ_PASSWORD: ems_dev_password
+    depends_on:
+      mysql: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    networks: [internal]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.users.rule=PathPrefix(`/api/users`)
+      - traefik.http.routers.users.entrypoints=web
+      - traefik.http.routers.users.middlewares=verify-token@docker
+      - traefik.http.services.users.loadbalancer.server.port=8080
+      - traefik.http.routers.docsusers.rule=PathPrefix(`/docs/users/`)
+      - traefik.http.routers.docsusers.entrypoints=web
+      - traefik.http.routers.docsusers.middlewares=verify-token@docker,strip-users@docker
+      - traefik.http.routers.docsusers.service=users
+      - traefik.http.middlewares.strip-users.stripprefix.prefixes=/docs/users
+
+  device-service:
+    build: ./device-service
+    environment:
+      DB_HOST: mysql
+      DB_NAME: device_db
+      DB_USER: device_app
+      DB_PASSWORD: device_dev_pass
+      USER_SERVICE_URL: http://user-service:8080
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      SPRING_RABBITMQ_HOST: rabbitmq
+      SPRING_RABBITMQ_USERNAME: ems
+      SPRING_RABBITMQ_PASSWORD: ems_dev_password
+    depends_on:
+      mysql: {condition: service_healthy}
+      rabbitmq: {condition: service_healthy}
+    networks: [internal]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.devices.rule=PathPrefix(`/api/devices`)
+      - traefik.http.routers.devices.entrypoints=web
+      - traefik.http.routers.devices.middlewares=verify-token@docker
+      - traefik.http.services.devices.loadbalancer.server.port=8080
+      - traefik.http.routers.docsdevices.rule=PathPrefix(`/docs/devices/`)
+      - traefik.http.routers.docsdevices.entrypoints=web
+      - traefik.http.routers.docsdevices.middlewares=verify-token@docker,strip-devices@docker
+      - traefik.http.routers.docsdevices.service=devices
+      - traefik.http.middlewares.strip-devices.stripprefix.prefixes=/docs/devices
+
+  auth-service:
+    build: ./auth-service
+    environment:
+      DB_HOST: mysql
+      DB_NAME: credential_db
+      DB_USER: auth_app
+      DB_PASSWORD: auth_dev_pass
+      JWT_SECRET: ${JWT_SECRET}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN}
+      USER_SERVICE_URL: http://user-service:8080
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?Set ADMIN_PASSWORD in .env}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-admin@example.local}
+    depends_on:
+      mysql: {condition: service_healthy}
+      user-service: {condition: service_started}
+    networks: [internal]
+    labels:
+      - traefik.enable=true
+      - traefik.http.services.auth.loadbalancer.server.port=8080
+      - traefik.http.routers.authpublic.rule=Path(`/auth/login`) || Path(`/auth/register`)
+      - traefik.http.routers.authpublic.entrypoints=web
+      - traefik.http.routers.authpublic.service=auth
+      - traefik.http.routers.authme.rule=Path(`/auth/me`)
+      - traefik.http.routers.authme.entrypoints=web
+      - traefik.http.routers.authme.middlewares=verify-token@docker
+      - traefik.http.routers.authme.service=auth
+      - traefik.http.routers.docsauth.rule=PathPrefix(`/docs/auth/`)
+      - traefik.http.routers.docsauth.entrypoints=web
+      - traefik.http.routers.docsauth.middlewares=verify-token@docker,strip-auth@docker
+      - traefik.http.routers.docsauth.service=auth
+      - traefik.http.middlewares.strip-auth.stripprefix.prefixes=/docs/auth
+      # Traefik executa forwardAuth inainte sa transmita cereri catre microservicii.
+      - traefik.http.middlewares.verify-token.forwardauth.address=http://auth-service:8080/internal/verify
+      - traefik.http.middlewares.verify-token.forwardauth.authResponseHeaders=X-User-Id,X-User-Role,X-Username
+
+  frontend:
+    build: ./frontend
+    networks: [internal]
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.frontend.rule=PathPrefix(`/`)
+      - traefik.http.routers.frontend.entrypoints=web
+      - traefik.http.routers.frontend.priority=1
+      - traefik.http.services.frontend.loadbalancer.server.port=80
+
+  gateway:
+    image: traefik:v3.6
+    command:
+      - --providers.docker=true
+      - --providers.docker.exposedbydefault=false
+      - --entrypoints.web.address=:80
+      - --log.level=INFO
+      - --accesslog=true
+    ports:
+      - '8080:80'
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    depends_on:
+      - user-service
+      - device-service
+      - auth-service
+      - frontend
+      - monitoring-service
+      - monitoring-service-2
+      - load-balancer
+      - websocket-service
+      - customer-support
+    networks: [internal]
+
+volumes:
+  rabbitmq_data:
+  monitoring_db_data:
+  mysql_data:
+networks:
+  internal:

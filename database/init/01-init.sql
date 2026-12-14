@@ -1,0 +1,10 @@
+CREATE DATABASE IF NOT EXISTS user_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS device_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE DATABASE IF NOT EXISTS credential_db CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
+CREATE USER IF NOT EXISTS 'user_app'@'%' IDENTIFIED BY 'user_dev_pass';
+CREATE USER IF NOT EXISTS 'device_app'@'%' IDENTIFIED BY 'device_dev_pass';
+CREATE USER IF NOT EXISTS 'auth_app'@'%' IDENTIFIED BY 'auth_dev_pass';
+GRANT ALL PRIVILEGES ON user_db.* TO 'user_app'@'%';
+GRANT ALL PRIVILEGES ON device_db.* TO 'device_app'@'%';
+GRANT ALL PRIVILEGES ON credential_db.* TO 'auth_app'@'%';
+FLUSH PRIVILEGES;

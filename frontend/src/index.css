@@ -1,0 +1,12 @@
+
+/* Assignment 2: hourly consumption histogram */
+.chart-filters{display:flex;gap:18px;flex-wrap:wrap;margin:22px 0}
+.chart-filters label{display:flex;flex-direction:column;gap:6px;min-width:220px;font-weight:600}
+.chart-filters select,.chart-filters input{padding:10px;border:1px solid #d6dce7;border-radius:9px;background:white;color:#203148}
+.chart-scroll{overflow-x:auto;padding:8px 0 18px}
+.bar-chart{min-width:670px;height:280px;display:flex;align-items:stretch;gap:5px;border-bottom:1px solid #d7e0eb;padding:8px}
+.bar-slot{flex:1;display:flex;flex-direction:column;justify-content:flex-end;align-items:center;min-width:20px}
+.bar-track{height:215px;width:85%;max-width:27px;position:relative;display:flex;align-items:flex-end}
+.bar-fill{width:100%;min-height:0;background:linear-gradient(0deg,#1585da,#70d6ff);border-radius:4px 4px 0 0}
+.bar-number{font-size:9px;height:16px;color:#59738b;white-space:nowrap}
+.bar-slot small{font-size:10px;color:#56677d;margin-top:8px}

@@ -1,0 +1,69 @@
+@startuml
+' Assignment 3 - actual EMS Docker layout
+skinparam monochrome true
+skinparam shadowing false
+skinparam componentStyle rectangle
+skinparam defaultFontName Arial
+skinparam wrapWidth 180
+title EMS Assignment 3 - UML Deployment (Docker, 2 Monitoring replica services)
+actor "Admin / Client" as User
+node "MacBook / Docker Desktop" as host {
+ artifact "Device Simulator (Java 17)" as simulator
+ node "Local Docker Swarm (stack: ems3) / Compose" as stack {
+  node "internal overlay / bridge network" as network {
+   node "Traefik v3.6
+:8080 => :80" as gateway
+   artifact "React / nginx frontend" as frontend
+   component "Auth Service
+Spring Boot :8080" as auth
+   component "User Service
+Spring Boot :8080" as users
+   component "Device Service
+Spring Boot :8080" as devices
+   component "Customer Support
+Node :8091" as support
+   component "WebSocket Transport
+Node :8090" as ws
+   component "Load Balancer
+Node / SHA-256" as lb
+   component "Monitoring replica 1
+Spring Boot :8083" as mon1
+   component "Monitoring replica 2
+Spring Boot :8083" as mon2
+   queue "RabbitMQ
+:5672 / management :15672" as mq
+   database "MySQL 8.4
+credential_db/user_db/device_db/support_db" as db
+   database "MySQL 8.4
+monitoring_db" as mdb
+  }
+ }
+}
+User --> gateway : HTTP(S), WS
+simulator --> mq : publish device.measurements
+frontend --> gateway : REST / WebSocket
+gateway --> auth : JWT verify
+ gateway --> users : /api/users
+ gateway --> devices : /api/devices
+ gateway --> frontend : /*
+ gateway --> support : /api/support/*
+ gateway --> ws : /api/realtime/ticket, /ws/*
+ gateway --> mon1 : /api/monitoring/*
+auth --> db : credential_db
+users --> db : user_db
+devices --> db : device_db
+support --> db : support_db
+support --> ws : internal REST (message delivery)
+mq --> lb : device.measurements [single consumer]
+lb --> mq : monitoring.ingest.1 / .2
+mq --> mon1 : ingest.1 + sync.monitoring.queue
+mq --> mon2 : ingest.2 + sync.monitoring.queue.2
+users --> mq : sync USER events
+devices --> mq : sync DEVICE events
+mon1 --> mdb : measurements/aggregates/alerts
+mon2 --> mdb : measurements/aggregates/alerts
+mon1 --> mq : ems.notifications
+mon2 --> mq : ems.notifications
+mq --> ws : websocket.notifications
+ws --> gateway : messages + overconsumption via two WebSockets
+@enduml
